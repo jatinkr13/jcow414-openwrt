@@ -181,8 +181,10 @@ cd /tmp
 # Download the OpenWrt TRX image from your PC
 wget http://192.168.29.xxx:8000/openwrt-jcow414-squashfs-tclinux.trx -O /tmp/fw.trx
 
-# Write to Bank 1 (tclinux)
-mtd -f write /tmp/fw.trx tclinux
+# Write to Bank 1 (tclinux). The stock Sercomm mtd tool lives at /userfs/bin/mtd
+# and needs the <byte-count> and an in-file <offset> (0 for a raw .trx):
+SZ=$(wc -c < /tmp/fw.trx)
+/userfs/bin/mtd -f write /tmp/fw.trx "$SZ" 0 tclinux
 
 # Switch active boot bank to Bank 1 and reboot
 /usr/bin/sys bootflag swap
@@ -220,16 +222,18 @@ ssh root@192.168.1.1 "sysupgrade -v /tmp/openwrt-jcow414-squashfs-sysupgrade.bin
 
 Because Bank 2 (`mtd5 = tclinux_slave`) remains untouched:
 
-* **From OpenWrt shell:**
+* **From the OpenWrt shell** — this board uses the Airoha boot-flag mechanism, **not** U-Boot, so there is no `fw_setenv`/`fw_printenv`:
   ```sh
-  fw_setenv bootflag 1
+  en75_chboot factory   # select Bank 2 (stock); "en75_chboot openwrt" switches back
   reboot
   ```
-* **Or via TcBoot Serial Console (`bldr>`):**
+  *(Or just use the LuCI **Reboot / Boot Bank → Reboot to Jio Stock** page.)*
+* **Last resort — UART bootloader (`bldr>`), only if neither bank boots:**
+  The active-bank flag is one byte at flash `0xdfc0000` (`0x30` = Bank 1 / OpenWrt, `0x31` = Bank 2 / stock). A 1-byte write can't flip it (NAND can't set bits without erasing the whole block), so program a full 128 KB erase block whose first byte is `0x31`:
   ```text
-  bldr> memwl 80020000 31
-  bldr> flash dfc0000 80020000 1
-  bldr> go
+  bldr> xmdm 80010000 20000             # XMODEM-receive a 128KB block into RAM
+  (send 128 KB: first byte 0x31, the rest 0xFF)
+  bldr> flash dfc0000 80010000 20000 0  # erase + program the block -> boots stock
   ```
 The router will immediately boot back into the factory stock Jio OS!
 
